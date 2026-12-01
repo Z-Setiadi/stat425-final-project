@@ -1,0 +1,7 @@
+"condition","accuracy_phase","ai_correct"
+1,"high",0.8
+2,"high",0.8
+1,"low",0.2
+2,"low",0.2
+1,"practice",0.666666666666667
+2,"practice",0.666666666666667

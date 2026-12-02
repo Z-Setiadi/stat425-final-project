@@ -1,0 +1,14 @@
+"model","parameter","rhat","ess"
+"A: person effects","Intercept",1.00107355404065,2971.53000019533
+"A: person effects","Reliability_high",1.00212855757941,800.214776040041
+"A: person effects","Feedback_pos",1.00424810286968,1109.34291816754
+"A: person effects","SelfConf",1.00324606738498,785.198945754732
+"A: person effects","AIConf",1.00639210005023,792.21942637941
+"A: person effects","tau",1.0025018024231,1452.88097796266
+"B: person + puzzle effects","Intercept",1.00065152062943,4135.11381549818
+"B: person + puzzle effects","Reliability_high",1.00085930171105,2461.32448397573
+"B: person + puzzle effects","Feedback_pos",1.00128010973636,532.942570692421
+"B: person + puzzle effects","SelfConf",1.00649083973246,488.663783677669
+"B: person + puzzle effects","AIConf",1.00953299596615,379.267328141921
+"B: person + puzzle effects","tau",1.00316797076394,1656.10758580791
+"B: person + puzzle effects","omega",1.00095872141326,2005.39688591761

@@ -1,0 +1,5 @@
+"prior","below_1pct","above_99pct","between_10_90pct"
+"Weakly informative (main)",0.024,0.02255,0.67605
+"Broader: 4 x V0 (lecture)",0.11935,0.1125,0.4365
+"Vague: V0 = 100 I",0.41505,0.41745,0.0783
+"Skeptical (shrink to 0)",0.01525,0.01715,0.72785

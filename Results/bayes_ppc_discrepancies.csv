@@ -1,0 +1,5 @@
+"model","discrepancy","observed_mean","replicated_mean","p_B"
+"A: person effects","T1: max puzzle-level residual",0.326529240244928,0.163773792397009,0
+"A: person effects","T2: SD of person adoption rates",0.214750219906754,0.215654745569036,0.5405
+"B: person + puzzle effects","T1: max puzzle-level residual",0.155291358265041,0.155737758185723,0.4975
+"B: person + puzzle effects","T2: SD of person adoption rates",0.214750219906754,0.215532657895112,0.547

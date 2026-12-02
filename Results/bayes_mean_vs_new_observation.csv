@@ -1,0 +1,7 @@
+"model","quantity","q2.5","q50","q97.5"
+"A: person effects","mean_response (typical person, typical puzzle)",0.542566731725803,0.601237617002551,0.65666797402054
+"A: person effects","new_observation probability",0.174361646121179,0.601625128391518,0.912756799605929
+"A: person effects","new_observation P(y_star = 1)",NA,0.58445,NA
+"B: person + puzzle effects","mean_response (typical person, typical puzzle)",0.522020095282006,0.624501247928188,0.715332222646359
+"B: person + puzzle effects","new_observation probability",0.0904496337981263,0.627869812924666,0.964341026562029
+"B: person + puzzle effects","new_observation P(y_star = 1)",NA,0.59025,NA

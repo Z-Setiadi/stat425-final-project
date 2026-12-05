@@ -1,11 +1,4 @@
 # STAT 425 Final Project: Bayesian multilevel logistic regression
-# Question: does adoption of the AI suggestion on puzzle t depend on what happened on puzzle t-1?
-# Data: Chong et al. (2022). Run after data-cleaning.r; outputs go to Figures/ and Results/ (~5-10 min).
-
-suppressPackageStartupMessages({
-	library(ggplot2)
-	library(patchwork)
-})
 if (!requireNamespace("MASS", quietly = TRUE)) stop("Install the recommended R package MASS")
 
 set.seed(42512)
@@ -32,6 +25,20 @@ pct <- function(x) paste0(round(100 * x), "%")
 
 # Read the data; a person is condition x participant_id because ids restart in each condition.
 d <- read.csv(file.path("Data", "cleaned_decisions.csv"), stringsAsFactors = FALSE)
+# The data contain 50 participants in each condition and 33 recorded decisions
+# per participant-condition file (3 practice and 30 main-task puzzles).
+#
+# Workflow:
+#   1. Prepare lagged predictors and model the data.
+#   2. Specify weakly informative priors and check prior predictions.
+#   3. Fit person-effect and person-plus-puzzle-effect models.
+#   5. Check posterior predictive performance.
+#   6. Compare models using held-out decisions.
+#   7. Conduct prior sensitivity analysis and report the retained model.
+#
+# Run from the project root after data-cleaning.r:
+#   Rscript bayesian-analysis.r
+#
 d <- d[order(d$condition, d$participant_id, d$trial_index), ]
 d$person_key <- paste(d$condition, d$participant_id, sep = "_")
 
@@ -47,14 +54,13 @@ d$prev_aiconf <- d$aiconf[prev]
 an <- d[!d$practice & d$main_trial >= 2, ]
 person <- as.integer(factor(an$person_key, levels = unique(an$person_key)))
 
-# A puzzle item is puzzle x condition (the AI is always right or always wrong on it within a condition).
+# A puzzle item is puzzle x condition: the AI is consistently right or wrong on it within a condition.
 an$item_key <- paste(an$condition, an$main_trial, sep = "_")
-item_levels <- unique(an$item_key[order(an$condition, an$main_trial)])
-item <- as.integer(factor(an$item_key, levels = item_levels))
+item <- as.integer(factor(an$item_key, levels = unique(an$item_key[order(an$condition, an$main_trial)])))
 item_info <- unique(an[c("item_key", "condition", "main_trial", "accuracy_phase", "ai_correct")])
-item_info <- item_info[match(item_levels, item_info$item_key), ]
+item_info <- item_info[match(levels(factor(an$item_key, levels = unique(an$item_key[order(an$condition, an$main_trial)]))), item_info$item_key), ]
 
-# Design matrix: binary predictors coded +/-0.5, Likert confidence as points from neutral (-2 to 2).
+# Binary predictors are coded -0.5/+0.5; confidence predictors are coded in Likert points from neutral.
 y <- an$adopted
 X <- cbind(
 	Intercept = 1,
@@ -71,22 +77,35 @@ coef_labels <- c(
 	Intercept = "Intercept", Reliability_high = "Reliability (80% vs 20%)", Feedback_pos = "Feedback (pos vs neg)",
 	SelfConf = "Self-confidence (+1 pt)", AIConf = "AI confidence (+1 pt)", tau = "SD person (tau)", omega = "SD puzzle (omega)"
 )
-cat(sprintf("n = %d decisions, J = %d people, K = %d puzzle items; adoption rate %.3f\n", n, J, K, mean(y)))
-write.csv(data.frame(quantity = c("decisions", "people", "puzzle_items", "adoption_rate"), value = c(n, J, K, mean(y))),
-	file.path(res_dir, "bayes_data_summary.csv"), row.names = FALSE)
+cat(sprintf("Analysis data: n = %d decisions, J = %d people, K = %d puzzle items; adoption rate %.3f\n", n, J, K, mean(y)))
+head(data.frame(adopted = y, X[, -1], person = person, item = item))
+
+write.csv(data.frame(
+		"decisions", "people", "puzzle_items", "adoption_rate", "share_prev_high_reliability",
+		"share_prev_positive_feedback", "mean_prev_selfconf_likert_1to5", "mean_prev_aiconf_likert_1to5"
+	),
 
 # =============================================================================
 # 2. MODEL AND PRIORS
 # =============================================================================
-# Model: y_i ~ Bernoulli(pi_i), logit(pi_i) = x_i' beta + u_person + v_puzzle,
-#        u ~ N(0, tau^2), v ~ N(0, omega^2). Model A = person effects only; Model B adds puzzle effects.
+# Descriptive plot: adoption on puzzle t by previous-puzzle feedback and self-confidence.
+desc <- aggregate(y ~ fb + self, data = data.frame(y = y, fb = X[, "Feedback_pos"] > 0, self = X[, "SelfConf"] + 3),
+	FUN = function(v) c(rate = mean(v), n = length(v))
+)
+desc <- data.frame(desc[c("fb", "self")], as.data.frame(desc$y))
+likert_axis <- scale_x_continuous(breaks = 1:5, labels = c("1\nvery bad", "2", "3\nneutral", "4", "5\nvery good"))
+p_desc <- ggplot(desc, aes(self, rate, color = Feedback)) +
+	geom_line(linewidth = 0.8) +
+	geom_point(aes(size = n)) +
 
-# Main prior: beta ~ N(0, V0) with sd 1.5 (intercept), 1 (binary), 0.5 (per Likert point); tau, omega ~ half-N(0, 1).
+# 2. Model and priors
+# Model A includes person effects; Model B additionally includes puzzle effects.
+# Both use a Bernoulli likelihood and a logit link.
 m0 <- rep(0, p)
 V0 <- diag(c(1.5, 1, 1, 0.5, 0.5)^2)
 dimnames(V0) <- list(colnames(X), colnames(X))
 
-# Alternative priors for the sensitivity check: broader (4 x V0), vague (sd 10), skeptical (shrink to 0).
+# Alternative priors for sensitivity analysis.
 diag_named <- function(v) {
 	M <- diag(v, p)
 	dimnames(M) <- list(colnames(X), colnames(X))
@@ -97,9 +116,13 @@ priors <- list(
 	broader = list(label = "Broader (4 x V0)", V0 = 4 * V0, sd_scale = 1),
 	vague = list(label = "Vague", V0 = diag_named(rep(100, p)), sd_scale = 10),
 	skeptical = list(label = "Skeptical", V0 = diag_named(c(1.5, 0.25, 0.25, 0.1, 0.1)^2), sd_scale = 1)
+	vague = list(label = "Vague: V0 = 100 I", V0 = diag_named(rep(100, p)), sd_scale = 10),
+	skeptical = list(label = "Skeptical (shrink to 0)", V0 = diag_named(c(1.5, 0.25, 0.25, 0.1, 0.1)^2), sd_scale = 1)
 )
 write.csv(do.call(rbind, lapply(priors, function(P) {
-	data.frame(prior = P$label, t(setNames(sqrt(diag(P$V0)), paste0("sd_", colnames(X)))), sd_tau_omega = P$sd_scale)
+	data.frame(
+		prior = P$label, t(setNames(sqrt(diag(P$V0)), paste0("prior_sd_", colnames(X)))),
+	)
 })), file.path(res_dir, "bayes_prior_specifications.csv"), row.names = FALSE)
 
 # Prior predictive check: simulate the adoption probability of a new person on a new puzzle under each prior.
@@ -121,13 +144,14 @@ p_priorpred <- ggplot(prior_pred, aes(prob)) +
 	facet_wrap(~prior, nrow = 1, scales = "free_y") +
 	scale_x_continuous(labels = pct, breaks = c(0, 0.5, 1)) +
 	labs(title = "Prior predictive check", x = "P(adopt), new person on a new puzzle", y = NULL) +
+		subtitle = "A vague prior is not 'uninformative': it puts most mass on near-0% or near-100% adoption",
+		x = "Prior predictive adoption probability (new person, new puzzle, observed predictors)", y = "Prior draws"
+	) +
 	bayes_theme +
 	theme(axis.text.y = element_blank())
-save_png(p_priorpred, "bayes_01_prior_predictive.png", width = 11, height = 3.5)
+save_png(p_priorpred, "bayes_02_prior_predictive.png", width = 11, height = 4)
 
-# =============================================================================
-# 3. POSTERIOR COMPUTATION (MCMC)
-# =============================================================================
+# 3. Posterior computation
 # No conjugate prior exists for a logistic likelihood, so we sample with Metropolis-within-Gibbs.
 
 # Bernoulli log-likelihood on the logit scale.
@@ -372,26 +396,44 @@ write.csv(diag_tab, file.path(res_dir, "bayes_mcmc_diagnostics.csv"), row.names 
 post_tab <- do.call(rbind, lapply(names(fits), function(m) data.frame(model = model_names[[m]], summarise_fit(fits[[m]]))))
 write.csv(post_tab, file.path(res_dir, "bayes_posterior_coefficients_both_models.csv"), row.names = FALSE)
 
-# Trace plots for Model B.
+# Trace plots for the larger model (overlapping 'fuzzy caterpillars' indicate good mixing).
 DB <- param_draws(fits$B)
 trace_df <- data.frame(
-	parameter = factor(rep(coef_labels[colnames(DB)], each = nrow(DB)), levels = coef_labels[colnames(DB)]),
-	value = as.vector(DB), chain = factor(rep(fits$B$chain, ncol(DB))),
-	iter = rep(rep(seq_len(fits$B$S), fits$B$chains), ncol(DB))
+	parameter = rep(colnames(DB), each = nrow(DB)), value = as.vector(DB),
+	chain = factor(rep(fits$B$chain, ncol(DB))), iter = rep(rep(seq_len(fits$B$S), fits$B$chains), ncol(DB))
 )
 p_trace <- ggplot(trace_df, aes(iter, value, color = chain)) +
 	geom_line(linewidth = 0.15, alpha = 0.7) +
 	facet_wrap(~parameter, scales = "free_y", ncol = 2) +
 	scale_color_manual(values = c(col_main, col_accent, "#5B8E3E", "#7A4E9C")) +
-	labs(title = "Trace plots (Model B)", x = "Iteration", y = NULL, color = "Chain") +
+	labs(title = "MCMC trace plots, Model B (post warm-up)", x = "Iteration", y = NULL) +
 	bayes_theme
-save_png(p_trace, "bayes_02_traceplots.png", width = 9, height = 8)
+save_png(p_trace, "bayes_03_traceplots.png", width = 9, height = 8)
 
-# =============================================================================
-# 4. MEAN RESPONSE vs NEW-OBSERVATION PREDICTION
-# =============================================================================
-# x_*: previous puzzle in the 80% phase, positive feedback, neutral confidence.
-# mu_star = typical person on a typical puzzle; p_star = new person on a new puzzle; y_star = that decision.
+or_df <- post_tab[post_tab$parameter %in% colnames(X)[-1], ]
+or_df$label <- factor(or_df$label, levels = rev(coef_labels[colnames(X)[-1]]))
+p_or <- ggplot(or_df, aes(odds_ratio_q50, label, color = model)) +
+	geom_vline(xintercept = 1, linetype = "dashed", color = "grey45") +
+	geom_errorbar(aes(xmin = odds_ratio_q2.5, xmax = odds_ratio_q97.5), width = 0.2, orientation = "y", linewidth = 0.9,
+		position = position_dodge(width = 0.5)
+	) +
+	geom_point(size = 2.8, position = position_dodge(width = 0.5)) +
+	scale_x_log10() +
+	scale_color_manual(values = model_cols) +
+	labs(
+		title = "Posterior odds ratios for adopting the AI suggestion on puzzle t",
+		subtitle = "Posterior median and 95% credible interval",
+		x = "Odds ratio (log scale; 1 = no association)", y = NULL, color = NULL
+	) +
+	bayes_theme +
+	theme(legend.position = "bottom")
+save_png(p_or, "bayes_04_odds_ratios_both_models.png", width = 9, height = 5)
+
+# 4. Mean response versus new-observation prediction
+# The x_* scenario is previous-puzzle 80% reliability, positive feedback,
+# and neutral self-confidence and AI-confidence.
+# For each posterior draw, report both a typical probability and a new-person,
+# new-puzzle predicted probability.
 xstar <- c(Intercept = 1, Reliability_high = 0.5, Feedback_pos = 0.5, SelfConf = 0, AIConf = 0)
 mvn_list <- lapply(names(fits), function(m) {
 	f <- fits[[m]]
@@ -402,7 +444,8 @@ mvn_list <- lapply(names(fits), function(m) {
 	y_star <- rbinom(S, 1, p_star)
 	list(
 		table = data.frame(
-			model = model_names[[m]], quantity = c("mean_response", "new_observation_prob", "P(y_star = 1)"),
+			model = model_names[[m]],
+			quantity = c("mean_response (typical person, typical puzzle)", "new_observation probability", "new_observation P(y_star = 1)"),
 			q2.5 = c(quantile(mu_star, .025), quantile(p_star, .025), NA),
 			q50 = c(median(mu_star), median(p_star), mean(y_star)),
 			q97.5 = c(quantile(mu_star, .975), quantile(p_star, .975), NA)
@@ -417,24 +460,25 @@ mvn_tab <- do.call(rbind, lapply(mvn_list, `[[`, "table"))
 print(mvn_tab, digits = 3)
 write.csv(mvn_tab, file.path(res_dir, "bayes_mean_vs_new_observation.csv"), row.names = FALSE)
 
-# Histograms of both predictions; dashed lines mark the 95% interval.
 mvn_draws <- do.call(rbind, lapply(mvn_list, `[[`, "draws"))
 mvn_q <- aggregate(prob ~ model + type, mvn_draws, quantile, c(.025, .975))
 mvn_q <- data.frame(model = rep(mvn_q$model, 2), type = rep(mvn_q$type, 2), q = c(mvn_q$prob[, 1], mvn_q$prob[, 2]))
 p_mvn <- ggplot(mvn_draws, aes(prob)) +
 	geom_histogram(bins = 60, fill = col_main, color = "white") +
-	geom_vline(data = mvn_q, aes(xintercept = q), color = col_accent, linetype = "dashed", linewidth = 0.9) +
+	geom_vline(data = mvn_q, aes(xintercept = q), color = col_ref, linetype = "dashed", linewidth = 0.9) +
 	facet_grid(model ~ type, scales = "free_y") +
 	scale_x_continuous(labels = pct) +
 	coord_cartesian(xlim = c(0, 1)) +
-	labs(title = "Mean response vs new observation", x = "P(adopt AI suggestion)", y = NULL) +
+	labs(
+		title = "Mean response vs new-observation prediction",
+		subtitle = "Previous puzzle in the 80% phase, positive feedback, neutral self- and AI confidence; dashed = 95% interval",
+		x = "Probability of adopting the AI suggestion", y = "Posterior draws"
+	) +
 	bayes_theme +
 	theme(axis.text.y = element_blank())
-save_png(p_mvn, "bayes_04_mean_vs_new_observation.png", width = 10, height = 6)
+save_png(p_mvn, "bayes_05_mean_vs_new_observation.png", width = 10, height = 6)
 
-# =============================================================================
-# 5. CHECK THE FITTED MODEL
-# =============================================================================
+# 5. Check the fitted model
 # Posterior predictive check: T1 = max puzzle-level residual, T2 = SD of person adoption rates; p_B = mean(Trep >= Tobs).
 Scheck <- 2000
 item_rate <- function(v) as.numeric(tapply(v, item, mean))
@@ -510,9 +554,7 @@ p_binres <- ggplot(binres, aes(p_hat, resid)) +
 	bayes_theme
 save_png(p_pair / p_binres, "bayes_06_model_checks.png", width = 10, height = 8)
 
-# =============================================================================
-# 6. COMPARE PREDICTIVE MODELS USING HELD-OUT DATA
-# =============================================================================
+# 6. Compare predictive models using held-out data
 # 5-fold CV with each person's decisions spread over the folds; scores: ELPD (higher = better), Brier, accuracy.
 K_folds <- 5
 fold <- integer(n)
@@ -563,6 +605,7 @@ re_tab <- cv_table(cv_re)
 re_tab$retained <- re_tab$model == model_names[[final]]
 print(re_tab, digits = 4)
 write.csv(re_tab, file.path(res_dir, "bayes_cv_random_effect_selection.csv"), row.names = FALSE)
+cv_plot(re_tab, sprintf("Is the puzzle random effect worth it? Retained: %s", model_names[[final]]), "bayes_08_cv_puzzle_effect.png")
 
 # Compare predictor sets under the retained model.
 cv_models <- list(
@@ -575,10 +618,11 @@ cv_models <- list(
 cv_tab <- cv_table(cv_models)
 print(cv_tab, digits = 4)
 write.csv(cv_tab, file.path(res_dir, "bayes_cv_predictor_sets.csv"), row.names = FALSE)
+cv_plot(cv_tab, "Which predictors improve held-out prediction?", "bayes_09_cv_predictor_sets.png")
 
-# =============================================================================
-# 7. FINAL MODEL RESULTS
-# =============================================================================
+# 7. Prior sensitivity and reporting
+# Refit the retained model under each prior and compare posterior medians,
+# credible intervals, and held-out predictive performance.
 fit_final <- fits[[final]]
 post_final <- summarise_fit(fit_final)
 print(post_final[, c("parameter", "q2.5", "q50", "q97.5", "prob_positive", "odds_ratio_q50")], digits = 3)
@@ -605,31 +649,73 @@ p_or <- ggplot(or_df, aes(mid, label)) +
 	labs(title = "Posterior odds ratios (Model B)", x = "Odds ratio (log scale)", y = NULL) +
 	bayes_theme +
 	theme(strip.text = element_text(face = "bold", hjust = 0))
-save_png(p_or, "bayes_03_odds_ratios.png", width = 8, height = 5)
+save_png(p_or, "bayes_04_odds_ratios_both_models.png", width = 9, height = 5)
 
-# Puzzle effects by whether the AI was right on that puzzle.
-vB <- data.frame(item_info, v_mean = colMeans(fits$B$v), v_lo = apply(fits$B$v, 2, quantile, .025),
-	v_hi = apply(fits$B$v, 2, quantile, .975), row.names = NULL)
-print(aggregate(v_mean ~ ai_correct, vB, mean), digits = 3)
+# Final-model predicted adoption under reliability, feedback, and self-confidence scenarios.
+grid <- expand.grid(self = 1:5, fb = c(-0.5, 0.5), rel = c(-0.5, 0.5))
+scen <- do.call(rbind, lapply(seq_len(nrow(grid)), function(i) {
+	x <- c(1, grid$rel[i], grid$fb[i], grid$self[i] - 3, 0)
+	mu <- plogis(drop(fit_final$beta %*% x))
+	data.frame(grid[i, ], q2.5 = quantile(mu, .025), q50 = median(mu), q97.5 = quantile(mu, .975), row.names = NULL)
+}))
+scen$reliability <- ifelse(scen$rel > 0, "Previous puzzle in 80% phase", "Previous puzzle in 20% phase")
+scen$feedback <- ifelse(scen$fb > 0, "positive", "negative")
+write.csv(scen, file.path(res_dir, "bayes_final_predicted_adoption.csv"), row.names = FALSE)
+p_scen <- ggplot(scen, aes(self, q50, color = feedback, fill = feedback)) +
+	geom_ribbon(aes(ymin = q2.5, ymax = q97.5), alpha = 0.18, color = NA) +
+	geom_line(linewidth = 0.9) +
+	geom_point(size = 2) +
+	facet_wrap(~reliability) +
+	scale_color_manual(values = c(negative = col_accent, positive = col_main)) +
+	scale_fill_manual(values = c(negative = col_accent, positive = col_main)) +
+	scale_y_continuous(labels = pct, limits = c(0, 1)) +
+	likert_axis +
+	labs(
+		title = sprintf("Posterior adoption probability, typical person (%s)", model_names[[final]]),
+		subtitle = "Line = posterior median, band = 95% credible interval; AI confidence held at neutral",
+		x = "Self-confidence reported after puzzle t-1", y = "P(adopt AI suggestion on puzzle t)",
+		color = "Feedback at t-1", fill = "Feedback at t-1"
+	) +
+	bayes_theme +
+	theme(panel.spacing = unit(2.5, "lines"))
+save_png(p_scen, "bayes_10_final_predicted_adoption.png", width = 10, height = 5)
+
+# Puzzle effects from Model B, compared with whether the AI was right on that puzzle.
+vB <- data.frame(item_info,
+	v_mean = colMeans(fits$B$v), v_lo = apply(fits$B$v, 2, quantile, .025), v_hi = apply(fits$B$v, 2, quantile, .975),
+	row.names = NULL
+)
+vB$ai_label <- ifelse(vB$ai_correct == 1, "AI suggestion correct on this puzzle", "AI suggestion wrong on this puzzle")
+print(aggregate(v_mean ~ ai_label, vB, mean), digits = 3)
 write.csv(vB, file.path(res_dir, "bayes_puzzle_effects_modelB.csv"), row.names = FALSE)
+p_v <- ggplot(vB, aes(main_trial, v_mean, color = ai_label)) +
+	geom_hline(yintercept = 0, color = "grey45") +
+	geom_vline(xintercept = 20.5, linetype = "dashed", color = "grey45") +
+	geom_pointrange(aes(ymin = v_lo, ymax = v_hi), size = 0.3) +
+	facet_wrap(~ factor(condition, 1:2, c("High-to-low (80% to 20%)", "Low-to-high (20% to 80%)"))) +
+	scale_color_manual(values = c(col_main, col_accent)) +
+	labs(
+		title = "Puzzle effects v_k (Model B): which puzzles pulled adoption up or down",
+		subtitle = "Posterior mean and 95% interval on the log-odds scale",
+		x = "Main-task puzzle", y = "Puzzle effect (log-odds)", color = NULL
+	) +
+	bayes_theme +
+	theme(legend.position = "bottom")
+save_png(p_v, "bayes_11_puzzle_effects.png", width = 10, height = 5)
 
-# =============================================================================
 # 8. PRIOR SENSITIVITY
-# =============================================================================
 # Refit the final model under each prior; compare posteriors and held-out ELPD.
-fits_prior <- list(main = fit_final)
-cv_priors <- list(cv_re[[model_names[[final]]]])
-names(cv_priors) <- priors$main$label
-for (nm in setdiff(names(priors), "main")) {
-	fits_prior[[nm]] <- fit_mlogit(X, y,
+sens <- list()
+for (nm in names(priors)) {
+	cat("\nPrior sensitivity:", priors[[nm]]$label, "...\n")
+	fits[[nm]] <- fit_mlogit(X, y,
 		person = person, item = if (use_item) item else NULL, m0 = m0, V0 = priors[[nm]]$V0,
 		sd_scale = priors[[nm]]$sd_scale, S = 5000, warm = 2500, seed = 425
 	)
-	cv_priors[[priors[[nm]]$label]] <- cv_score(colnames(X), use_item = use_item, V0_use = priors[[nm]]$V0,
-		sd_scale = priors[[nm]]$sd_scale, seed = 7)
+	sens[[nm]] <- summarise_fit(fits[[nm]])
 }
-sens <- do.call(rbind, lapply(names(fits_prior), function(nm) {
-	data.frame(prior = priors[[nm]]$label, summarise_fit(fits_prior[[nm]]), max_rhat = max(diagnose(fits_prior[[nm]])$rhat))
+sens <- do.call(rbind, lapply(names(fits), function(nm) {
+	data.frame(prior = priors[[nm]]$label, sens[[nm]], max_rhat = max(diagnose(fits[[nm]])$rhat))
 }))
 write.csv(sens, file.path(res_dir, "bayes_prior_sensitivity_posteriors.csv"), row.names = FALSE)
 cv_prior_tab <- cv_table(cv_priors)
@@ -652,3 +738,45 @@ p_sens <- ggplot(sens_plot, aes(q50, label, color = prior)) +
 save_png(p_sens, "bayes_07_prior_sensitivity.png", width = 9, height = 5.5)
 
 cat("\nDone. Retained model:", model_names[[final]], "\n")
+
+# Optional cross-check: compare the final model with an independent brms/Stan fit.
+if (RUN_BRMS_CHECK && requireNamespace("brms", quietly = TRUE)) {
+	cat("\nbrms cross-check ...\n")
+	res <- tryCatch({
+		bd <- data.frame(adopted = y, X[, -1], person = factor(person), item = factor(item))
+		form <- if (use_item) {
+			adopted ~ 0 + Intercept + Reliability_high + Feedback_pos + SelfConf + AIConf + (1 | person) + (1 | item)
+		} else {
+			adopted ~ 0 + Intercept + Reliability_high + Feedback_pos + SelfConf + AIConf + (1 | person)
+		}
+		pri <- c(
+			brms::prior(normal(0, 1.5), class = b, coef = Intercept),
+			brms::prior(normal(0, 1), class = b, coef = Reliability_high),
+			brms::prior(normal(0, 1), class = b, coef = Feedback_pos),
+			brms::prior(normal(0, 0.5), class = b, coef = SelfConf),
+			brms::prior(normal(0, 0.5), class = b, coef = AIConf),
+			brms::prior(normal(0, 1), class = sd)
+		)
+		bf <- brms::brm(form, data = bd, family = brms::bernoulli(), prior = pri,
+			chains = 4, iter = 2000, cores = 1, seed = 425, refresh = 0,
+			backend = if (requireNamespace("cmdstanr", quietly = TRUE)) "cmdstanr" else "rstan"
+		)
+		fe <- brms::fixef(bf)
+		vc <- brms::VarCorr(bf)
+		brms_tab <- data.frame(
+			parameter = c(rownames(fe), "tau", if (use_item) "omega"),
+			brms_mean = c(fe[, "Estimate"], vc$person$sd[1, "Estimate"], if (use_item) vc$item$sd[1, "Estimate"]),
+			brms_q2.5 = c(fe[, "Q2.5"], vc$person$sd[1, "Q2.5"], if (use_item) vc$item$sd[1, "Q2.5"]),
+			brms_q97.5 = c(fe[, "Q97.5"], vc$person$sd[1, "Q97.5"], if (use_item) vc$item$sd[1, "Q97.5"])
+		)
+		chk <- merge(post_final[, c("parameter", "mean", "q2.5", "q97.5")], brms_tab, by = "parameter", sort = FALSE)
+		print(chk, digits = 3)
+		write.csv(chk, file.path(res_dir, "bayes_check_vs_brms.csv"), row.names = FALSE)
+		TRUE
+	}, error = function(e) {
+		message("brms cross-check skipped: ", conditionMessage(e))
+		FALSE
+	})
+}
+
+cat("\nDone. Retained model:", model_names[[final]], "\nFigures in", fig_dir, "and tables in", res_dir, "\n")

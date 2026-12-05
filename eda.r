@@ -1,5 +1,12 @@
+# Exploratory analysis of adoption over time and by prior AI performance.
+#
+# This script reads the cleaned long-form data and creates plots for overall
+# adoption, adoption across the 30 main trials, and adoption by cumulative
+# prior AI accuracy. Practice trials are excluded from these main-task analyses.
+
 library(ggplot2)
 
+# Load the cleaned table produced by data-cleaning.r.
 data_path <- file.path("Data", "cleaned_decisions.csv")
 if (!file.exists(data_path)) {
 	stop("Run data-cleaning.r first to create Data/cleaned_decisions.csv.")
@@ -19,12 +26,15 @@ if (length(missing_columns) > 0) {
 	stop(sprintf("Cleaned data is missing required columns: %s", paste(missing_columns, collapse = ", ")))
 }
 
+# Restrict exploratory trend plots to the 30 main-task puzzles.
 main_decisions <- decisions[!decisions$practice, , drop = FALSE]
 main_decisions$condition_label <- factor(
 	main_decisions$condition,
 	levels = c(1, 2),
 	labels = c("High-to-low (80% to 20%)", "Low-to-high (20% to 80%)")
 )
+
+# Use one consistent plot theme with white backgrounds for export and readability.
 eda_theme <- theme_minimal(base_size = 12) +
 	theme(
 		plot.background = element_rect(fill = "white", color = NA),
@@ -32,6 +42,7 @@ eda_theme <- theme_minimal(base_size = 12) +
 		panel.grid.minor = element_blank()
 	)
 
+# Figure 1: Pool adoption across all main-task decisions and conditions.
 overall_adoption <- data.frame(
 	adoption_rate = mean(main_decisions$adopted),
 	n = nrow(main_decisions)
@@ -58,6 +69,7 @@ overall_plot <- ggplot(overall_adoption, aes(x = "All main-task trials", y = ado
 	eda_theme +
 	theme(panel.grid.major.x = element_blank())
 
+# Figure 2: Calculate mean adoption by trial and condition for the time-series plot.
 time_summary <- aggregate(
 	adopted ~ condition + main_trial,
 	data = main_decisions,
@@ -74,6 +86,7 @@ time_plot <- ggplot(
 	time_summary,
 	aes(x = main_trial, y = adoption_rate, color = condition_label)
 ) +
+	# Trial 20 is the last trial before the scheduled reliability switch.
 	geom_vline(xintercept = 20.5, linetype = "dashed", color = "grey45") +
 	geom_line(linewidth = 0.8) +
 	geom_point(size = 1.8) +
@@ -92,6 +105,8 @@ time_plot <- ggplot(
 	) +
 	eda_theme
 
+# Figure 3: Bin cumulative prior AI accuracy and compare subsequent adoption.
+# The first main/total decision is omitted because it has no lagged accuracy value.
 prior_data <- main_decisions[
 	!is.na(main_decisions$prior_ai_accuracy),
 	,
@@ -149,10 +164,12 @@ prior_accuracy_plot <- ggplot(
 	) +
 	eda_theme
 
+# Display all exploratory plots in the R session.
 print(overall_plot)
 print(time_plot)
 print(prior_accuracy_plot)
 
+# Save all plots in the project-level Figures/ folder.
 ggsave(file.path("Figures", "adoption_overall.png"), overall_plot, width = 7, height = 5, dpi = 300)
 ggsave(file.path("Figures", "adoption_over_time.png"), time_plot, width = 8, height = 5, dpi = 300)
 ggsave(file.path("Figures", "prior_accuracy_vs_adoption.png"), prior_accuracy_plot, width = 9, height = 5, dpi = 300)

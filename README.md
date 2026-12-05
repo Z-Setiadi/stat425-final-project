@@ -150,3 +150,9 @@ source("bayesian-analysis.r")
 ```
 
 All scripts should be run from the project root so relative paths resolve correctly.
+
+## Data Attribution
+
+The dataset used in this project was originally published by Chong et al. (2022) and obtained from [Mendeley Data](https://doi.org/10.17632/ng33vg479n.1). The dataset is licensed under the [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/) license.
+
+The original dataset was modified for this project through data cleaning and the creation of derived variables. These modifications are documented in the accompanying code.
